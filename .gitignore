@@ -1,0 +1,4 @@
+node_modules/
+.env
+logs/*.csv
+public/data/DTM.tif
