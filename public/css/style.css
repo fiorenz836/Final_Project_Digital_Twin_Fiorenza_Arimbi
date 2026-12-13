@@ -102,3 +102,7 @@ button.cesium-infoBox-camera { border-radius: 4px; }
   #envPanel { top: auto; bottom: 12px; left: 12px; width: auto; max-height: 40%; }
   .cesium-infoBox { width: calc(100vw - 24px); max-width: none; }
 }
+
+.cesium-viewer-toolbar{
+ display: none
+}
