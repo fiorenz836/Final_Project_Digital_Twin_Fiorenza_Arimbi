@@ -16,7 +16,7 @@ function setBadge(dd, value, unit, cls = "") {
 }
 
 function renderEnv(data) {
-  const { weather, air, traffic, errors, cached, fetched_at } = data;
+  const { weather, air, traffic, errors, cached, fetched_at, stale } = data;
   const w = weather?.current ?? {};
   const a = air?.current ?? {};
   const t = traffic?.[0] ?? {};
@@ -60,7 +60,7 @@ function renderEnv(data) {
   const dt = document.createElement("dt");
   dt.textContent = "Diperbarui";
   const dd = document.createElement("dd");
-  dd.innerHTML = `<span class="small muted">${new Date(fetched_at).toLocaleString("id-ID", { timeZone: "Asia/Makassar" })} WITA${cached ? " (cache)" : ""}</span>`;
+  dd.innerHTML = `<span class="small muted">${new Date(fetched_at).toLocaleString("id-ID", { timeZone: "Asia/Makassar" })} WITA${cached ? " (cache)" : ""}${stale && Object.keys(stale).length ? " (data lama)" : ""}</span>`;
   list.append(dt, dd);
 
   // Alarm
@@ -87,7 +87,7 @@ function updateChart(data, series) {
   const w = weather?.hourly ?? {};
   const a = air?.hourly ?? {};
 
-  const timeLabels = w.time ?? [];
+  const timeLabels = (w.time?.length ? w.time : a.time) ?? [];
   const labels = timeLabels.map(t => String(t).slice(11, 16));
   let values = [];
 
@@ -135,14 +135,70 @@ function updateChart(data, series) {
   });
 }
 
+// ---------- Fallback langsung dari browser ----------
+// Server di Render memakai IP keluar bersama. Kuota gratis Open-Meteo dihitung
+// per IP publik, jadi server bisa kena 429 walau pemakaian kita kecil.
+// Kalau itu terjadi, ambil sumber yang gagal langsung dari browser: kuotanya
+// mengikuti IP masing-masing pengunjung.
+function directUrl(kind, loc) {
+  const tz = encodeURIComponent(loc.timezone || "Asia/Makassar");
+  const q = `latitude=${loc.lat}&longitude=${loc.lon}&past_days=1&forecast_days=1&timezone=${tz}`;
+  return kind === "weather"
+    ? `https://api.open-meteo.com/v1/forecast?${q}` +
+      "&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,wind_direction_10m" +
+      "&hourly=temperature_2m,precipitation"
+    : `https://air-quality-api.open-meteo.com/v1/air-quality?${q}` +
+      "&current=pm2_5,pm10,us_aqi&hourly=pm2_5";
+}
+
+async function fetchDirect(kind, loc) {
+  const res = await fetch(directUrl(kind, loc));
+  if (!res.ok) {
+    let reason = "";
+    try { reason = (await res.json())?.reason ?? ""; } catch { /* bukan JSON */ }
+    throw new Error(`HTTP ${res.status}${reason ? ` – ${reason}` : ""}`);
+  }
+  const d = await res.json();
+  return { current: d.current, hourly: d.hourly, units: d.current_units };
+}
+
+async function fillFromBrowser(data) {
+  const loc = data.location;
+  if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) return false;
+
+  let used = false;
+  for (const kind of ["weather", "air"]) {
+    // Data stale tetap dicoba diperbarui lewat browser.
+    if (data[kind] && !data.stale?.[kind]) continue;
+    try {
+      data[kind] = await fetchDirect(kind, loc);
+      if (data.errors) delete data.errors[kind];
+      if (data.stale) delete data.stale[kind];
+      used = true;
+    } catch (e) {
+      const prev = data.errors?.[kind];
+      data.errors = { ...(data.errors ?? {}), [kind]: `${prev ? prev + " | " : ""}browser: ${e.message}` };
+    }
+  }
+  return used;
+}
+
+let lastData = null;
+
 async function fetchEnv() {
   try {
-    const res = await fetch("/api/env");
+    const res = await fetch("/api/env", { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
+
+    const fromBrowser = await fillFromBrowser(data);
+
+    lastData = data;
     renderEnv(data);
-    const series = $("selSeries").value;
-    updateChart(data, series);
+    updateChart(data, $$("selSeries").value);
+    if (fromBrowser) {
+      $$("envStatus").textContent += " | Sebagian data diambil langsung dari browser karena server dibatasi Open-Meteo.";
+    }
   } catch (err) {
     console.error("Gagal fetch env:", err);
     $$("alarm").textContent = "⚠ Gagal memuat data lingkungan: " + err.message;
@@ -170,12 +226,8 @@ function init() {
     fetchEnv().finally(() => { $$("btnRefresh").disabled = false; });
   };
 
-  $$("selSeries").onchange = async () => {
-    try {
-      const res = await fetch("/api/env");
-      const data = await res.json();
-      updateChart(data, $$("selSeries").value);
-    } catch (_) { /* ignore */ }
+  $$("selSeries").onchange = () => {
+    if (lastData) updateChart(lastData, $$("selSeries").value);
   };
 
   // Cleanup on unload
