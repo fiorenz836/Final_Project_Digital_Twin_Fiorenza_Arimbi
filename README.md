@@ -1,6 +1,6 @@
 # Digital Twin KIPP IKN
 
-Prototipe Digital Twin Kawasan Inti Pusat Pemerintahan (KIPP) IKN berbasis CesiumJS.
+Prototipe Digital Twin Kawasan Inti Pusat Pemerintahan (KIPP) IKN berbasis CesiumJS oleh Fiorenza Khansa Safiudin dan Arimbi Mutiara Hariani.
 Menampilkan orthophoto UAV, terrain dari DTM hasil olahan, bangunan LOD1 beratribut,
 serta data lingkungan dinamis dari Open-Meteo (cuaca, kualitas udara) dan TomTom (lalu lintas).
 
@@ -18,7 +18,7 @@ serta data lingkungan dinamis dari Open-Meteo (cuaca, kualitas udara) dan TomTom
 - Akun Cesium ion (jika terrain diolah di ion) dan API key TomTom (opsional)
 
 ## Cara menjalankan
-1. Letakkan data di `public/data/` (lihat `LETAKKAN_DATA_DI_SINI.txt`).
+1. Letakkan data di `public/data/`.
 2. Isi `public/js/config.js`: batas AOI, mode terrain, token dan Asset ID ion, nama kolom atribut, rentang muka air.
 3. Salin `.env.example` menjadi `.env`, isi LAT, LON (titik tengah AOI), TOMTOM_KEY, TOMTOM_POINTS.
 4. Jalankan:
