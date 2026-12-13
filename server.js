@@ -34,7 +34,16 @@ const LOG_FILE = path.join(__dirname, "logs", "env_log.csv");
 
 async function getJSON(url) {
   const r = await fetch(url, { signal: AbortSignal.timeout(10000) });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  if (!r.ok) {
+    // Ambil alasan asli dari Open-Meteo (mis. limit per menit/jam/hari) supaya
+    // panel tidak cuma menampilkan "HTTP 429" tanpa konteks.
+    let reason = "";
+    try { reason = (await r.json())?.reason ?? ""; } catch { /* body bukan JSON */ }
+    const retry = r.headers.get("retry-after");
+    throw new Error(
+      `HTTP ${r.status}${reason ? ` – ${reason}` : ""}${retry ? ` (Retry-After ${retry} dtk)` : ""}`
+    );
+  }
   return r.json();
 }
 
@@ -69,7 +78,7 @@ async function fetchAll() {
 
   return {
     fetched_at: new Date().toISOString(),
-    location: { lat: Number(LAT), lon: Number(LON) },
+    location: { lat: Number(LAT), lon: Number(LON), timezone: TZ },
     cache_minutes: Number(CACHE_MINUTES),
     weather: weather && { current: weather.current, hourly: weather.hourly, units: weather.current_units },
     air: air && { current: air.current, hourly: air.hourly, units: air.current_units },
@@ -78,7 +87,7 @@ async function fetchAll() {
   };
 }
 
-let cache = { time: 0, data: null }, inflight = null;
+let cache = { time: 0, data: null, ttl: 0 }, inflight = null;
 
 const app = express();
 
@@ -97,16 +106,32 @@ app.use((req, res, next) => {
 });
 
 app.get("/api/env", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
-    if (cache.data && Date.now() - cache.time < CACHE_MS) {
+    if (cache.data && Date.now() - cache.time < cache.ttl) {
       return res.json({ ...cache.data, cached: true });
     }
     inflight ??= fetchAll().finally(() => { inflight = null; });
     const data = await inflight;
-    // Hanya disimpan ke cache + log kalau minimal satu API cuaca/udara berhasil
-    if ((data.weather || data.air) && cache.data?.fetched_at !== data.fetched_at) {
-      cache = { time: Date.now(), data };
-      writeLog(data);
+
+    // Kalau satu sumber gagal (mis. 429 karena IP keluar Render dipakai bersama),
+    // pakai data terakhir yang masih valid agar panel tidak kosong.
+    if (cache.data) {
+      for (const key of ["weather", "air"]) {
+        if (!data[key] && cache.data[key]) {
+          data[key] = cache.data[key];
+          data.stale = { ...(data.stale ?? {}), [key]: true };
+        }
+      }
+    }
+
+    if (cache.data?.fetched_at !== data.fetched_at) {
+      // Saat cuaca/udara gagal, cache diperpendek agar cepat pulih begitu kuota reset.
+      const envFailed = Boolean(data.errors.weather || data.errors.air);
+      cache = { time: Date.now(), data, ttl: envFailed ? Math.min(CACHE_MS, 60_000) : CACHE_MS };
+      // Jangan catat data lama sebagai entri baru; log hanya kalau ada sumber segar.
+      const hasFresh = (data.weather && !data.stale?.weather) || (data.air && !data.stale?.air);
+      if (hasFresh) writeLog(data);
       console.log(`[${data.fetched_at}] data diperbarui`, Object.keys(data.errors).length ? data.errors : "");
     }
     res.json({ ...data, cached: false });
